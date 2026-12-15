@@ -47,18 +47,16 @@ On a phone, the **Take photo** button opens the rear camera directly. **Choose i
 
 ## Deploy to Azure Static Web Apps
 
-The workflow assumes this folder is the root of its own GitHub repository.
+The workflow in [.github/workflows/azure-static-web-apps.yml](.github/workflows/azure-static-web-apps.yml) runs the tests, publishes the app with `dotnet publish`, and uploads `artifacts/publish/wwwroot` to Azure on every push to `main`. The app is built with `dotnet publish` rather than by the SWA build service, which keeps the .NET version under our control. Pull requests get their own staging environments, which are removed when the PR is closed.
 
-1. Push this folder to a GitHub repository with a `main` branch.
-2. Create the Static Web App. The Free plan is enough. You can use the Azure portal ("Static Web App", with the deployment source set to *Other*) or the CLI:
+The deployment token is read from the repository secret `AZURE_STATIC_WEB_APPS_API_TOKEN_PROUD_BAY_03CD8FD03`. Azure created this secret when the Static Web App was linked to this repository.
 
-   ```powershell
-   az staticwebapp create --name settle --resource-group <rg> --location westeurope --sku Free
-   az staticwebapp secrets list --name settle --query "properties.apiKey" -o tsv
-   ```
+If you link the repository to a new Static Web App:
 
-3. In the GitHub repository, add the deployment token as a secret named `AZURE_STATIC_WEB_APPS_API_TOKEN`.
-4. Push to `main`. The workflow runs the tests, publishes the app, and uploads `artifacts/publish/wwwroot` to Azure. The app is built with `dotnet publish` rather than by the SWA build service, which keeps the .NET version under our control. Pull requests get their own staging environments, which are removed when the PR is closed.
+1. Azure commits its own workflow file (`azure-static-web-apps-<name>.yml`) and creates a matching secret. Delete that workflow file, because its default build settings can't build this repository.
+2. In our workflow, change the secret name to the one Azure created. Both the `Deploy` step and the `close_pull_request` job use it.
+
+If you create the Static Web App without linking it (deployment source *Other*), copy the deployment token yourself. You can get it from the portal (*Manage deployment token*) or with `az staticwebapp secrets list --name <app> --query "properties.apiKey" -o tsv`. Add it as a repository secret, then update the secret name in the workflow to match.
 
 To deploy by hand without GitHub, publish first and then upload the output with the [SWA CLI](https://aka.ms/swa/cli-local-development):
 
