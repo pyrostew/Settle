@@ -1,0 +1,192 @@
+@inject BillStore Store
+@inject OcrService Ocr
+
+<div class="card mb-3">
+    <div class="card-body">
+        <h2 class="h5">Scan a receipt</h2>
+        <p class="text-muted small mb-3">
+            Take a clear photo of the receipt, flat and straight on, in good light. Text recognition runs entirely
+            in your browser &ndash; the photo never leaves your device.
+        </p>
+
+        <div class="d-flex flex-wrap gap-2">
+            <label class="btn btn-primary @(busy ? "disabled" : "")">
+                📷 Take photo
+                <InputFile @ref="cameraInput" class="d-none" accept="image/*" capture="environment"
+                           disabled="@busy" OnChange="() => RecognizeAsync(cameraInput)" />
+            </label>
+            <label class="btn btn-outline-primary @(busy ? "disabled" : "")">
+                🖼️ Choose image
+                <InputFile @ref="galleryInput" class="d-none" accept="image/*"
+                           disabled="@busy" OnChange="() => RecognizeAsync(galleryInput)" />
+            </label>
+            <button class="btn btn-link" disabled="@busy" @onclick="OnContinue">Skip &ndash; enter items manually</button>
+        </div>
+
+        @if (busy)
+        {
+            <div class="mt-3">
+                <div class="small text-muted mb-1 text-capitalize">@status&hellip;</div>
+                <div class="progress" role="progressbar" aria-valuenow="@((int)(progress * 100))" aria-valuemin="0" aria-valuemax="100">
+                    <div class="progress-bar progress-bar-striped progress-bar-animated" style="width: @((int)(progress * 100))%"></div>
+                </div>
+            </div>
+        }
+
+        @if (error is not null)
+        {
+            <div class="alert alert-danger mt-3 mb-0">@error</div>
+        }
+    </div>
+</div>
+
+@if (previewUrl is not null || !string.IsNullOrWhiteSpace(Store.Bill.OcrText))
+{
+    <div class="row g-3 mb-3">
+        @if (previewUrl is not null)
+        {
+            <div class="col-md-5">
+                <img src="@previewUrl" alt="Receipt photo" class="img-fluid rounded border receipt-preview" />
+            </div>
+        }
+        <div class="@(previewUrl is null ? "col-12" : "col-md-7")">
+            <label for="ocr-text" class="form-label fw-semibold">Recognised text</label>
+            <textarea id="ocr-text" class="form-control font-monospace small" rows="14" spellcheck="false"
+                      @bind="Store.Bill.OcrText" @bind:event="oninput" @bind:after="SaveDebounced"></textarea>
+            <div class="form-text">You can correct mistakes here before reading the items.</div>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-body">
+            <h3 class="h6">Found on the receipt</h3>
+            @if (parsed.Items.Count == 0)
+            {
+                <p class="text-muted mb-0">No priced items were recognised. Try another photo, edit the text above, or add items manually.</p>
+            }
+            else
+            {
+                <ul class="list-unstyled small mb-2">
+                    @foreach (var item in parsed.Items)
+                    {
+                        <li class="d-flex justify-content-between border-bottom py-1">
+                            <span>@(item.Quantity > 1 ? $"{item.Quantity} × " : "")@item.Name</span>
+                            <span>@Format(item.Price)</span>
+                        </li>
+                    }
+                    @foreach (var adjustment in parsed.Adjustments)
+                    {
+                        <li class="d-flex justify-content-between border-bottom py-1 text-muted fst-italic">
+                            <span>@adjustment.Name</span>
+                            <span>@Format(adjustment.Value)</span>
+                        </li>
+                    }
+                </ul>
+                <div class="d-flex justify-content-between small fw-semibold">
+                    <span>@parsed.Items.Count item(s)</span>
+                    @if (parsed.Total is decimal total)
+                    {
+                        <span>Receipt total: @Format(total)</span>
+                    }
+                </div>
+            }
+
+            @if (parsed.Items.Count > 0)
+            {
+                <div class="d-flex flex-wrap gap-2 mt-3">
+                    @if (Store.Bill.Items.Count > 0)
+                    {
+                        <button class="btn btn-primary" @onclick="() => UseItems(replace: true)">Replace current items</button>
+                        <button class="btn btn-outline-primary" @onclick="() => UseItems(replace: false)">Add to current items</button>
+                    }
+                    else
+                    {
+                        <button class="btn btn-primary" @onclick="() => UseItems(replace: true)">Use these items &rarr;</button>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public EventCallback OnContinue { get; set; }
+
+    private InputFile? cameraInput;
+    private InputFile? galleryInput;
+    private string? previewUrl;
+    private bool busy;
+    private string status = "";
+    private double progress;
+    private string? error;
+    private ParsedReceipt parsed = new();
+    private CancellationTokenSource? saveDelay;
+
+    private string Format(decimal amount) => Money.Format(amount, parsed.CurrencySymbol ?? Store.Bill.CurrencySymbol);
+
+    protected override void OnParametersSet() => parsed = ReceiptParser.Parse(Store.Bill.OcrText);
+
+    private async Task RecognizeAsync(InputFile? input)
+    {
+        if (input?.Element is not ElementReference element)
+        {
+            return;
+        }
+
+        error = null;
+        busy = true;
+        status = "starting";
+        progress = 0;
+
+        try
+        {
+            previewUrl = await Ocr.CreatePreviewAsync(element);
+            StateHasChanged();
+
+            Store.Bill.OcrText = await Ocr.RecognizeAsync(element, OnProgress);
+            parsed = ReceiptParser.Parse(Store.Bill.OcrText);
+            await Store.SaveAsync();
+        }
+        catch (JSException ex)
+        {
+            error = $"Couldn't read the receipt: {ex.Message.Split('\n')[0]}";
+        }
+        catch (TaskCanceledException)
+        {
+            error = "Reading the receipt took too long. Try a smaller or clearer photo.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private Task OnProgress(string newStatus, double newProgress)
+    {
+        status = newStatus;
+        progress = newProgress;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private async Task SaveDebounced()
+    {
+        parsed = ReceiptParser.Parse(Store.Bill.OcrText);
+        saveDelay?.Cancel();
+        saveDelay = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(500, saveDelay.Token);
+            await Store.SaveAsync();
+        }
+        catch (TaskCanceledException)
+        {
+        }
+    }
+
+    private async Task UseItems(bool replace)
+    {
+        Store.Bill.ApplyParsedReceipt(ReceiptParser.Parse(Store.Bill.OcrText), replace);
+        await Store.SaveAsync();
+        await OnContinue.InvokeAsync();
+    }
+}

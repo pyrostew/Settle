@@ -1,0 +1,88 @@
+@page "/"
+@implements IDisposable
+@inject BillStore Store
+@inject IJSRuntime JS
+
+<PageTitle>Settle – split the bill, fairly</PageTitle>
+
+@if (!Store.IsLoaded)
+{
+    <p class="text-muted">Loading…</p>
+}
+else
+{
+    <div class="d-flex justify-content-between align-items-center mb-2">
+        <h1 class="h4 mb-0">Split a bill</h1>
+        <button class="btn btn-sm btn-outline-danger" @onclick="StartNewBill">Start new bill</button>
+    </div>
+
+    <ul class="nav nav-pills nav-fill step-nav mb-3">
+        @foreach (var (step, label, badge) in StepTabs())
+        {
+            <li class="nav-item">
+                <button class="nav-link @(current == step ? "active" : "")" @onclick="() => current = step">
+                    @label
+                    @if (badge is not null)
+                    {
+                        <span class="badge rounded-pill ms-1 @(current == step ? "text-bg-light" : "text-bg-secondary")">@badge</span>
+                    }
+                </button>
+            </li>
+        }
+    </ul>
+
+    @switch (current)
+    {
+        case Step.Scan:
+            <ScanStep OnContinue="() => current = Step.Items" />
+            break;
+        case Step.Items:
+            <ItemsStep OnContinue="() => current = Step.Split" />
+            break;
+        case Step.Split:
+            <SplitStep OnContinue="() => current = Step.Summary" />
+            break;
+        case Step.Summary:
+            <SummaryStep OnBackToSplit="() => current = Step.Split" />
+            break;
+    }
+}
+
+@code {
+    private enum Step { Scan, Items, Split, Summary }
+
+    private Step current = Step.Scan;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Store.Changed += OnStoreChanged;
+        await Store.LoadAsync();
+        if (Store.Bill.Items.Count > 0)
+        {
+            current = Store.Bill.People.Count > 0 ? Step.Split : Step.Items;
+        }
+    }
+
+    private IEnumerable<(Step Step, string Label, string? Badge)> StepTabs()
+    {
+        var bill = Store.Bill;
+        var unassigned = bill.Items.Count(i => i.Price != 0 && !i.AssignedTo.Any(id => bill.People.Any(p => p.Id == id)));
+        yield return (Step.Scan, "1. Scan", null);
+        yield return (Step.Items, "2. Items", bill.Items.Count > 0 ? bill.Items.Count.ToString() : null);
+        yield return (Step.Split, "3. Split", unassigned > 0 && bill.People.Count > 0 ? $"{unassigned} left" : null);
+        yield return (Step.Summary, "4. Summary", null);
+    }
+
+    private async Task StartNewBill()
+    {
+        if (await JS.InvokeAsync<bool>("confirm", "Clear all items and people and start a new bill?"))
+        {
+            await Store.ResetAsync();
+            current = Step.Scan;
+        }
+    }
+
+    private void OnStoreChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Store.Changed -= OnStoreChanged;
+}

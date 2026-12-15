@@ -1,0 +1,152 @@
+@using System.Text
+@inject BillStore Store
+@inject OcrService Ocr
+@{ var summary = BillCalculator.Calculate(Bill); }
+
+@if (Bill.People.Count == 0)
+{
+    <div class="alert alert-info">Add the people splitting the bill first.</div>
+    return;
+}
+
+@if (summary.UnassignedTotal != 0)
+{
+    <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span>
+            @Store.Format(summary.UnassignedTotal) hasn't been assigned to anyone yet
+            (@summary.UnassignedItems.Count item(s)@(Bill.Adjustments.Count > 0 ? " plus their share of extras" : "")).
+        </span>
+        <button class="btn btn-sm btn-warning" @onclick="OnBackToSplit">Assign items</button>
+    </div>
+}
+
+<div class="card mb-3">
+    <div class="card-body">
+        <label for="paid-by" class="form-label fw-semibold">Who paid the bill?</label>
+        <select id="paid-by" class="form-select" @bind="PaidBy" @bind:after="Save">
+            <option value="">Not paid yet / everyone pays their own share</option>
+            @foreach (var person in Bill.People)
+            {
+                <option value="@person.Id">@person.Name</option>
+            }
+        </select>
+    </div>
+</div>
+
+<div class="row g-3 mb-3">
+    @foreach (var share in summary.Shares)
+    {
+        var isPayer = share.Person.Id == Bill.PaidBy;
+        <div class="col-sm-6" @key="share.Person.Id">
+            <div class="card h-100 share-card" style="--person-color: @PersonColors.Get(share.Person.ColorIndex)">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between align-items-baseline">
+                        <h3 class="h5 mb-0">@share.Person.Name</h3>
+                        <span class="fs-4 fw-bold">@Store.Format(share.Total)</span>
+                    </div>
+                    <div class="small text-muted mb-2">
+                        Items @Store.Format(share.ItemsSubtotal)
+                        @if (share.AdjustmentsTotal != 0)
+                        {
+                            <text> · extras @Store.Format(share.AdjustmentsTotal)</text>
+                        }
+                    </div>
+                    @if (isPayer)
+                    {
+                        <div class="badge text-bg-success mb-2">Paid the bill</div>
+                    }
+                    else if (Payer is not null && share.Total > 0)
+                    {
+                        <div class="badge text-bg-primary mb-2">Owes @Payer.Name @Store.Format(share.Total)</div>
+                    }
+                    @if (share.Lines.Count > 0)
+                    {
+                        <details>
+                            <summary class="small">Breakdown</summary>
+                            <ul class="list-unstyled small mb-0 mt-1">
+                                @foreach (var line in share.Lines)
+                                {
+                                    <li class="d-flex justify-content-between @(line.IsAdjustment ? "text-muted fst-italic" : "")">
+                                        <span>@line.Description</span>
+                                        <span class="text-nowrap ms-2">@Store.Format(Math.Round(line.Amount, 2))</span>
+                                    </li>
+                                }
+                            </ul>
+                        </details>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <dl class="row mb-0">
+            <dt class="col-7 fw-normal">Bill total</dt>
+            <dd class="col-5 text-end fw-bold mb-0">@Store.Format(summary.GrandTotal)</dd>
+            @if (Payer is not null)
+            {
+                <dt class="col-7 fw-normal">Owed to @Payer.Name</dt>
+                <dd class="col-5 text-end mb-0">@Store.Format(summary.Settlements.Sum(s => s.Amount))</dd>
+            }
+        </dl>
+    </div>
+</div>
+
+<div class="d-flex flex-wrap gap-2 justify-content-end align-items-center">
+    @if (copyMessage is not null)
+    {
+        <span class="small text-muted">@copyMessage</span>
+    }
+    <button class="btn btn-primary" @onclick="() => CopySummary(summary)">📋 Copy summary</button>
+</div>
+
+@code {
+    [Parameter] public EventCallback OnBackToSplit { get; set; }
+
+    private string? copyMessage;
+
+    private Bill Bill => Store.Bill;
+
+    private Person? Payer => Bill.People.FirstOrDefault(p => p.Id == Bill.PaidBy);
+
+    private string PaidBy
+    {
+        get => Bill.PaidBy?.ToString() ?? "";
+        set => Bill.PaidBy = Guid.TryParse(value, out var id) ? id : null;
+    }
+
+    private Task Save() => Store.SaveAsync();
+
+    private async Task CopySummary(BillSummary summary)
+    {
+        var text = new StringBuilder();
+        text.AppendLine($"Bill total: {Store.Format(summary.GrandTotal)}");
+        foreach (var share in summary.Shares)
+        {
+            var owes = Payer is not null && share.Person.Id != Payer.Id && share.Total > 0 ? $" → owes {Payer.Name}" : "";
+            text.AppendLine($"• {share.Person.Name}: {Store.Format(share.Total)}{owes}");
+        }
+
+        if (summary.UnassignedTotal != 0)
+        {
+            text.AppendLine($"Unassigned: {Store.Format(summary.UnassignedTotal)}");
+        }
+
+        if (Payer is not null)
+        {
+            text.AppendLine($"Paid by {Payer.Name}");
+        }
+
+        try
+        {
+            await Ocr.CopyTextAsync(text.ToString().TrimEnd());
+            copyMessage = "Copied to clipboard ✓";
+        }
+        catch (JSException)
+        {
+            copyMessage = "Couldn't access the clipboard.";
+        }
+    }
+}

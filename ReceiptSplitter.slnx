@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ReceiptSplitter.Core/ReceiptSplitter.Core.csproj" />
+    <Project Path="src/ReceiptSplitter.Web/ReceiptSplitter.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ReceiptSplitter.Tests/ReceiptSplitter.Tests.csproj" />
+  </Folder>
+</Solution>

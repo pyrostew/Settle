@@ -1,0 +1,169 @@
+@inject BillStore Store
+@{ var summary = BillCalculator.Calculate(Bill); }
+
+<div class="card mb-3">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <span class="fw-semibold">Items</span>
+        <div class="d-flex align-items-center gap-2">
+            <label for="currency" class="small text-muted">Currency</label>
+            <select id="currency" class="form-select form-select-sm w-auto" @bind="Bill.CurrencySymbol" @bind:after="Save">
+                @foreach (var symbol in CurrencySymbols)
+                {
+                    <option value="@symbol">@symbol</option>
+                }
+            </select>
+        </div>
+    </div>
+    <div class="card-body p-2">
+        @if (Bill.Items.Count == 0)
+        {
+            <p class="text-muted m-2">No items yet. Scan a receipt or add items below.</p>
+        }
+        else
+        {
+            <div class="item-grid item-grid-header small text-muted px-1">
+                <span>Qty</span><span>Item</span><span class="text-end">Price</span><span></span>
+            </div>
+        }
+        @foreach (var item in Bill.Items)
+        {
+            <div class="item-grid py-1 px-1 border-bottom" @key="item.Id">
+                <input type="number" min="1" step="1" class="form-control form-control-sm" aria-label="Quantity"
+                       @bind="item.Quantity" @bind:after="() => SanitiseQuantity(item)" />
+                <input class="form-control form-control-sm" placeholder="Item name" aria-label="Item name"
+                       @bind="item.Name" @bind:after="Save" />
+                <input type="number" step="0.01" inputmode="decimal" class="form-control form-control-sm text-end" aria-label="Price"
+                       @bind="item.Price" @bind:after="Save" />
+                <div class="text-end text-nowrap">
+                    @if (item.Quantity > 1)
+                    {
+                        <button class="btn btn-sm btn-outline-secondary" title="Split into @item.Quantity separate items so they can go to different people"
+                                @onclick="() => SplitUnits(item)">
+                            ⇶
+                        </button>
+                    }
+                    <button class="btn btn-sm btn-outline-danger" title="Remove item" @onclick="() => RemoveItem(item)">✕</button>
+                </div>
+            </div>
+        }
+        <button class="btn btn-sm btn-outline-primary mt-2" @onclick="AddItem">+ Add item</button>
+    </div>
+</div>
+
+<div class="card mb-3">
+    <div class="card-header fw-semibold">Service, tips, tax &amp; discounts</div>
+    <div class="card-body p-2">
+        <p class="small text-muted mx-1">
+            Extras are shared in proportion to what each person ordered, or equally. Use a negative amount for a discount.
+        </p>
+        @foreach (var adjustment in Bill.Adjustments)
+        {
+            <div class="adjustment-grid py-1 px-1 border-bottom" @key="adjustment.Id">
+                <input class="form-control form-control-sm" placeholder="Name" aria-label="Name"
+                       @bind="adjustment.Name" @bind:after="Save" />
+                <div class="input-group input-group-sm">
+                    <input type="number" step="0.01" inputmode="decimal" class="form-control text-end" aria-label="Amount"
+                           @bind="adjustment.Value" @bind:after="Save" />
+                    <select class="form-select flex-grow-0 w-auto" aria-label="Amount type" @bind="adjustment.Kind" @bind:after="Save">
+                        <option value="@AdjustmentKind.FixedAmount">@Bill.CurrencySymbol</option>
+                        <option value="@AdjustmentKind.Percentage">%</option>
+                    </select>
+                </div>
+                <select class="form-select form-select-sm" aria-label="How to split" @bind="adjustment.Split" @bind:after="Save">
+                    <option value="@AdjustmentSplit.Proportional">By what people ordered</option>
+                    <option value="@AdjustmentSplit.Equal">Equally</option>
+                </select>
+                <div class="text-end">
+                    <button class="btn btn-sm btn-outline-danger" title="Remove" @onclick="() => RemoveAdjustment(adjustment)">✕</button>
+                </div>
+            </div>
+        }
+        <div class="d-flex flex-wrap gap-2 mt-2">
+            <button class="btn btn-sm btn-outline-primary" @onclick='() => AddAdjustment("Service charge", AdjustmentKind.Percentage, 12.5m)'>+ Service charge</button>
+            <button class="btn btn-sm btn-outline-primary" @onclick='() => AddAdjustment("Tip", AdjustmentKind.Percentage, 10m)'>+ Tip</button>
+            <button class="btn btn-sm btn-outline-primary" @onclick='() => AddAdjustment("Tax", AdjustmentKind.Percentage, 0m)'>+ Tax</button>
+            <button class="btn btn-sm btn-outline-primary" @onclick='() => AddAdjustment("Discount", AdjustmentKind.FixedAmount, 0m)'>+ Discount</button>
+        </div>
+    </div>
+</div>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <dl class="row mb-0 totals">
+            <dt class="col-7 fw-normal">Items</dt>
+            <dd class="col-5 text-end">@Store.Format(summary.ItemsTotal)</dd>
+            @foreach (var adjustment in Bill.Adjustments)
+            {
+                <dt class="col-7 fw-normal">@adjustment.Name@(adjustment.Kind == AdjustmentKind.Percentage ? $" ({adjustment.Value:0.##}%)" : "")</dt>
+                <dd class="col-5 text-end">@Store.Format(adjustment.ResolveAmount(summary.ItemsTotal))</dd>
+            }
+            <dt class="col-7 border-top pt-1">Total</dt>
+            <dd class="col-5 text-end border-top pt-1 fw-bold">@Store.Format(summary.GrandTotal)</dd>
+            <dt class="col-7 fw-normal align-self-center">
+                <label for="receipt-total">Total on receipt</label>
+            </dt>
+            <dd class="col-5 mb-0">
+                <input id="receipt-total" type="number" step="0.01" inputmode="decimal" class="form-control form-control-sm text-end"
+                       placeholder="optional" @bind="Bill.ReceiptTotal" @bind:after="Save" />
+            </dd>
+        </dl>
+        @if (Bill.ReceiptTotal is decimal receiptTotal && receiptTotal != summary.GrandTotal)
+        {
+            <div class="alert alert-warning small mt-3 mb-0">
+                The items and extras add up to @Store.Format(summary.GrandTotal), which is
+                @Store.Format(Math.Abs(receiptTotal - summary.GrandTotal)) @(receiptTotal > summary.GrandTotal ? "less" : "more")
+                than the receipt total. Check for missed or misread items.
+            </div>
+        }
+    </div>
+</div>
+
+<div class="text-end">
+    <button class="btn btn-primary" disabled="@(Bill.Items.Count == 0)" @onclick="OnContinue">Next: who had what &rarr;</button>
+</div>
+
+@code {
+    private static readonly string[] CurrencySymbols = ["£", "$", "€", "¥", "₹", "kr", "CHF ", "R", "zł"];
+
+    [Parameter] public EventCallback OnContinue { get; set; }
+
+    private Bill Bill => Store.Bill;
+
+    private Task Save() => Store.SaveAsync();
+
+    private Task SanitiseQuantity(ReceiptItem item)
+    {
+        item.Quantity = Math.Max(1, item.Quantity);
+        return Save();
+    }
+
+    private Task AddItem()
+    {
+        Bill.Items.Add(new ReceiptItem());
+        return Save();
+    }
+
+    private Task RemoveItem(ReceiptItem item)
+    {
+        Bill.Items.Remove(item);
+        return Save();
+    }
+
+    private Task SplitUnits(ReceiptItem item)
+    {
+        Bill.SplitItemIntoUnits(item);
+        return Save();
+    }
+
+    private Task AddAdjustment(string name, AdjustmentKind kind, decimal value)
+    {
+        Bill.Adjustments.Add(new Adjustment { Name = name, Kind = kind, Value = value });
+        return Save();
+    }
+
+    private Task RemoveAdjustment(Adjustment adjustment)
+    {
+        Bill.Adjustments.Remove(adjustment);
+        return Save();
+    }
+}

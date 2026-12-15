@@ -1,0 +1,150 @@
+@inject BillStore Store
+
+<div class="card mb-3">
+    <div class="card-header fw-semibold">Who's at the table?</div>
+    <div class="card-body">
+        <form class="d-flex gap-2 mb-3" @onsubmit="AddPerson">
+            <input class="form-control" placeholder="Name" aria-label="Person's name" maxlength="40" @bind="newName" @bind:event="oninput" />
+            <button type="submit" class="btn btn-primary text-nowrap" disabled="@string.IsNullOrWhiteSpace(newName)">Add</button>
+        </form>
+        @if (Bill.People.Count == 0)
+        {
+            <p class="text-muted mb-0">Add everyone who's splitting the bill.</p>
+        }
+        else
+        {
+            <div class="d-flex flex-wrap gap-2">
+                @foreach (var person in Bill.People)
+                {
+                    <span class="person-chip" style="--person-color: @PersonColors.Get(person.ColorIndex)" @key="person.Id">
+                        @person.Name
+                        <button type="button" class="btn-close btn-close-white ms-1" aria-label="Remove @person.Name"
+                                @onclick="() => RemovePerson(person)"></button>
+                    </span>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@if (Bill.People.Count > 0 && Bill.Items.Count > 0)
+{
+    <div class="card mb-3">
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <span class="fw-semibold">Who had what?</span>
+            @if (UnassignedItems.Any())
+            {
+                <button class="btn btn-sm btn-outline-secondary" @onclick="ShareRemainingWithEveryone">
+                    Share the @UnassignedItems.Count() remaining between everyone
+                </button>
+            }
+        </div>
+        <div class="card-body p-2">
+            <p class="small text-muted mx-1">Tap names to assign each item. Items shared by several people are split equally between them.</p>
+            @foreach (var item in Bill.Items)
+            {
+                var assigned = item.AssignedTo.Count(id => Bill.People.Any(p => p.Id == id));
+                <div class="assign-item border rounded p-2 mb-2 @(assigned == 0 ? "unassigned" : "")" @key="item.Id">
+                    <div class="d-flex justify-content-between mb-2">
+                        <span>@(item.Quantity > 1 ? $"{item.Quantity} × " : "")@(string.IsNullOrWhiteSpace(item.Name) ? "(unnamed item)" : item.Name)</span>
+                        <span class="text-nowrap ms-2">
+                            @Store.Format(item.Price)
+                            @if (assigned > 1)
+                            {
+                                <span class="small text-muted">(@Store.Format(Math.Round(item.Price / assigned, 2)) each)</span>
+                            }
+                        </span>
+                    </div>
+                    <div class="d-flex flex-wrap gap-1">
+                        @foreach (var person in Bill.People)
+                        {
+                            var selected = item.AssignedTo.Contains(person.Id);
+                            <button class="btn btn-sm person-toggle @(selected ? "selected" : "")" aria-pressed="@selected"
+                                    style="--person-color: @PersonColors.Get(person.ColorIndex)"
+                                    @onclick="() => Toggle(item, person)">
+                                @person.Name
+                            </button>
+                        }
+                        <button class="btn btn-sm btn-link" @onclick="() => AssignAll(item)">
+                            @(assigned == Bill.People.Count ? "Clear" : "Everyone")
+                        </button>
+                    </div>
+                    @if (item.Quantity > 1)
+                    {
+                        <button class="btn btn-sm btn-link p-0 mt-1 small" @onclick="() => SplitUnits(item)">
+                            Split into @item.Quantity separate items
+                        </button>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+}
+else if (Bill.Items.Count == 0)
+{
+    <div class="alert alert-info">There are no items yet &ndash; scan a receipt or add items first.</div>
+}
+
+<div class="text-end">
+    <button class="btn btn-primary" disabled="@(Bill.People.Count == 0)" @onclick="OnContinue">See who owes what &rarr;</button>
+</div>
+
+@code {
+    [Parameter] public EventCallback OnContinue { get; set; }
+
+    private string newName = "";
+
+    private Bill Bill => Store.Bill;
+
+    private IEnumerable<ReceiptItem> UnassignedItems =>
+        Bill.Items.Where(i => i.Price != 0 && !i.AssignedTo.Any(id => Bill.People.Any(p => p.Id == id)));
+
+    private Task Save() => Store.SaveAsync();
+
+    private Task AddPerson()
+    {
+        if (string.IsNullOrWhiteSpace(newName))
+        {
+            return Task.CompletedTask;
+        }
+
+        Bill.AddPerson(newName);
+        newName = "";
+        return Save();
+    }
+
+    private Task RemovePerson(Person person)
+    {
+        Bill.RemovePerson(person.Id);
+        return Save();
+    }
+
+    private Task Toggle(ReceiptItem item, Person person)
+    {
+        Bill.ToggleAssignment(item, person.Id);
+        return Save();
+    }
+
+    private Task AssignAll(ReceiptItem item)
+    {
+        var everyoneAssigned = Bill.People.All(p => item.AssignedTo.Contains(p.Id));
+        item.AssignedTo = everyoneAssigned ? [] : Bill.People.Select(p => p.Id).ToList();
+        return Save();
+    }
+
+    private Task ShareRemainingWithEveryone()
+    {
+        foreach (var item in UnassignedItems.ToList())
+        {
+            item.AssignedTo = Bill.People.Select(p => p.Id).ToList();
+        }
+
+        return Save();
+    }
+
+    private Task SplitUnits(ReceiptItem item)
+    {
+        Bill.SplitItemIntoUnits(item);
+        return Save();
+    }
+}
