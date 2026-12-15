@@ -19,7 +19,7 @@ Settle is a Blazor WebAssembly app for splitting restaurant bills. Take a photo 
 
 ```
 ReceiptSplitter/
-├── .github/workflows/azure-static-web-apps.yml   CI: test, publish, deploy to Azure SWA
+├── .github/workflows/azure-static-web-apps-proud-bay-03cd8fd03.yml   CI: test, publish, deploy to Azure SWA
 ├── global.json                                   .NET 10 SDK (rolls forward to latest feature band)
 ├── ReceiptSplitter.slnx
 ├── src/
@@ -44,26 +44,6 @@ dotnet test
 ```
 
 On a phone, the **Take photo** button opens the rear camera directly. **Choose image** opens the photo library instead.
-
-## Deploy to Azure Static Web Apps
-
-The workflow in [.github/workflows/azure-static-web-apps.yml](.github/workflows/azure-static-web-apps.yml) runs the tests, publishes the app with `dotnet publish`, and uploads `artifacts/publish/wwwroot` to Azure on every push to `main`. The app is built with `dotnet publish` rather than by the SWA build service, which keeps the .NET version under our control. Pull requests get their own staging environments, which are removed when the PR is closed.
-
-The deployment token is read from the repository secret `AZURE_STATIC_WEB_APPS_API_TOKEN_PROUD_BAY_03CD8FD03`. Azure created this secret when the Static Web App was linked to this repository.
-
-If you link the repository to a new Static Web App:
-
-1. Azure commits its own workflow file (`azure-static-web-apps-<name>.yml`) and creates a matching secret. Delete that workflow file, because its default build settings can't build this repository.
-2. In our workflow, change the secret name to the one Azure created. Both the `Deploy` step and the `close_pull_request` job use it.
-
-If you create the Static Web App without linking it (deployment source *Other*), copy the deployment token yourself. You can get it from the portal (*Manage deployment token*) or with `az staticwebapp secrets list --name <app> --query "properties.apiKey" -o tsv`. Add it as a repository secret, then update the secret name in the workflow to match.
-
-To deploy by hand without GitHub, publish first and then upload the output with the [SWA CLI](https://aka.ms/swa/cli-local-development):
-
-```powershell
-dotnet publish src/ReceiptSplitter.Web -c Release -o artifacts/publish
-swa deploy artifacts/publish/wwwroot --deployment-token <token> --env production
-```
 
 ## Notes and limitations
 
